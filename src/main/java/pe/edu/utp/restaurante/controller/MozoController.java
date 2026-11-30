@@ -108,7 +108,7 @@ public class MozoController {
         txtBuscarPlato.textProperty().addListener((o, a, b) -> filtrarPlatos());
         lstPlatos.getSelectionModel().selectedItemProperty().addListener((o,a,b) -> refrescarVista());
         configurarTabla();
-        pe.edu.utp.restaurante.util.RefrescoVisible.cada30Segundos(panelMesas, () -> { if (!ocupado) { try { mesas=mesaRepository.findAll().stream().sorted(Comparator.comparing(Mesa::getNumero)).toList(); dibujarMesas(); } catch(Exception e) { } } });
+        pe.edu.utp.restaurante.util.RefrescoVisible.cada30Segundos(panelMesas, () -> { if (!ocupado) { try { cargarCatalogos(); if (panelPlatos.isVisible()) filtrarPlatos(); refrescarVista(); } catch(Exception e) { } } });
         try { cargarCatalogos(); } catch (Exception e) { error(e); }
         volverCategorias();
         refrescarVista();
@@ -320,9 +320,12 @@ public class MozoController {
         Plato p = item.esFamilia() ? elegirVariante(item) : item.plato();
         if (p == null) return;
         int cantidad = spnCantidad.getValue();
-        int yaEnBorrador = nuevos.stream().filter(x -> x.getPlatoId().equals(p.getId()))
-                .mapToInt(x -> x.getCantidad() == null ? 0 : x.getCantidad()).sum();
-        try { stockService.validarStock(p.getId(), yaEnBorrador + cantidad, p.getNombre()); }
+        try {
+            Map<Long,Integer> cantidades = new HashMap<>();
+            nuevos.forEach(x -> cantidades.merge(x.getPlatoId(), x.getCantidad(), Integer::sum));
+            cantidades.merge(p.getId(), cantidad, Integer::sum);
+            stockService.validarCarrito(cantidades);
+        }
         catch (Exception e) { error(e); return; }
         // Se agrupa solo en el borrador; nunca se incrementa un renglón ya enviado.
         PedidoDetalle d = nuevos.stream().filter(x -> x.getPlatoId().equals(p.getId())).findFirst().orElse(null);

@@ -119,18 +119,18 @@ public class InventarioService {
         if (!LocalDate.now().equals(fecha)) throw new IllegalArgumentException("El stock operativo se configura para hoy.");
         if (cantidadAgregar <= 0) throw new IllegalArgumentException("La cantidad a agregar debe ser mayor que 0.");
         try {
-            jdbc.queryForObject("select agregar_stock_diario(?, ?, ?)", Integer.class,
+            jdbc.queryForObject("select lf_equiv_reponer(?, ?, ?)", Integer.class,
                     platoId, Date.valueOf(fecha), cantidadAgregar);
         } catch (DataAccessException e) {
-            throw traducirErrorMigracion(e, "agregar_stock_diario");
+            throw traducirErrorMigracion(e, "lf_equiv_reponer");
         }
     }
 
     public Integer obtenerStockDiario(Long platoId, LocalDate fecha) {
         if (platoId == null) return null;
         List<Integer> datos = jdbc.query("""
-                select stock_actual from plato_stock_diario
-                where plato_id = ? and fecha = ? and activo
+                select stock_disponible from lf_equiv_disponibilidad
+                where plato_id = ? and ? = (now() at time zone 'America/Lima')::date
                 """, (rs, n) -> rs.getInt(1), platoId, Date.valueOf(fecha));
         return datos.isEmpty() ? null : datos.get(0);
     }
@@ -187,6 +187,11 @@ public class InventarioService {
         }
     }
 
+    public long familiasStockBajo() {
+        Long cantidad = jdbc.queryForObject("select count(*) from plato_familias f left join lf_equiv_saldos s on s.familia_id=f.id where f.activo and f.stock_compartido and coalesce(s.unidades,0)<=f.minimo_equivalente", Long.class);
+        return cantidad == null ? 0 : cantidad;
+    }
+
     public List<IngredienteFila> stockBajo() {
         return jdbc.query("""
                 select id, nombre, categoria, unidad_base, stock_actual, stock_minimo,
@@ -219,7 +224,15 @@ public class InventarioService {
                 left join ingredientes i on i.id = pi.ingrediente_id and coalesce(i.descuento_automatico, true)
                 where psd.fecha = (now() at time zone 'America/Lima')::date and psd.activo
                 group by psd.plato_id, p.nombre, psd.stock_inicial, psd.stock_actual
-                order by p.nombre
+                union all
+                select min(v.plato_id), f.nombre || ' (unidades base)', least(s.producidas,2147483647)::integer,
+                       least(s.unidades,2147483647)::integer, least(s.producidas-s.unidades,2147483647)::integer,
+                       'Ingrediente principal reservado; complementos al vender'
+                from lf_equiv_pool s join plato_familias f on f.id=s.familia_id
+                join plato_familia_variantes v on v.familia_id=f.id
+                where s.fecha=(now() at time zone 'America/Lima')::date
+                group by f.id,f.nombre,s.producidas,s.unidades
+                order by plato
                 """, (rs, n) -> new ProduccionFila(
                 rs.getLong("plato_id"), rs.getString("plato"), rs.getInt("stock_inicial"),
                 rs.getInt("stock_actual"), rs.getInt("vendidos"), rs.getString("insumos_en_cocina")
@@ -247,7 +260,7 @@ public class InventarioService {
         while (actual != null) {
             String mensaje = actual.getMessage();
             if (mensaje != null && (mensaje.contains(funcion) && (mensaje.contains("does not exist") || mensaje.contains("no existe")))) {
-                String script = "agregar_stock_diario".equals(funcion) ? "database/08_stock_acumulativo_v5.sql" : "database/07_mejoras_gestion_v4.sql";
+                String script = "lf_equiv_reponer".equals(funcion) ? "database/00_inspeccionar_stock.sql (primero revisar la migración candidata)" : "la migración original de inventario";
                 return new IllegalStateException("Falta actualizar la base de datos. Ejecuta " + script + " en Supabase y vuelve a intentar.", e);
             }
             if (actual instanceof SQLException sql && "P0001".equals(sql.getSQLState())) {

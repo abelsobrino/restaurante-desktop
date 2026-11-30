@@ -267,7 +267,7 @@ public class InventarioController {
             restaurar(cmbPlatoStock, ps); restaurar(cmbPlatoReceta, pr);
             tblProduccion.setItems(FXCollections.observableArrayList(inventarioService.produccionHoy()));
             tblMovimientos.setItems(FXCollections.observableArrayList(inventarioService.movimientosRecientes(250)));
-            lblStockBajo.setText("Alertas de stock mínimo: " + inventarioService.stockBajo().size());
+            lblStockBajo.setText("Alertas: ingredientes " + inventarioService.stockBajo().size() + " | familias compartidas " + inventarioService.familiasStockBajo());
             cargarReceta(); mostrarStockPlato();
         } catch (Exception e) { error(e); }
     }

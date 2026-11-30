@@ -21,7 +21,8 @@ public interface PedidoRepository extends JpaRepository<Pedido, Long> {
 
     @org.springframework.data.jpa.repository.Query(value = """
             select p.* from pedidos p
-            where p.origen = 'WEB' and p.estado <> 'CANCELADO'
+            where p.origen = 'WEB' and p.estado not in ('CANCELADO','ENTREGADO')
+              and p.cerrado is not true
               and exists (select 1 from pagos pg where pg.pedido_id = p.id)
             order by p.created_at desc
             limit 100

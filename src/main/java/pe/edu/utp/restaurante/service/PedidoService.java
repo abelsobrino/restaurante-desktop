@@ -29,6 +29,12 @@ public class PedidoService {
     public Pedido guardarPedidoConDetalles(Pedido solicitud, List<PedidoDetalle> vista) {
         List<PedidoDetalle> nuevos = vista.stream().filter(d -> d.getId() == null).toList();
         if (nuevos.isEmpty()) throw new IllegalArgumentException("No hay productos nuevos para enviar.");
+        Map<Long,Integer> cantidades = new HashMap<>();
+        for (PedidoDetalle d : nuevos) {
+            if (d.getPlatoId() == null || d.getCantidad() == null || d.getCantidad() <= 0) throw new IllegalArgumentException("Producto o cantidad inválida.");
+            cantidades.merge(d.getPlatoId(), d.getCantidad(), Integer::sum);
+        }
+        stockService.validarCarrito(cantidades);
         Pedido cuenta;
         if (solicitud.getId() == null) {
             if (solicitud.getMesaId() == null || solicitud.getUsuarioId() == null)
@@ -81,7 +87,7 @@ public class PedidoService {
             linea.setEstado("EN_PROCESO");
             linea.setCreatedAt(LocalDateTime.now());
             linea.setUpdatedAt(LocalDateTime.now());
-            pedidoDetalleRepository.save(linea);
+            pedidoDetalleRepository.saveAndFlush(linea);
         }
         pedidoDetalleRepository.flush();
         cuenta.setEstado("EN_PROCESO");

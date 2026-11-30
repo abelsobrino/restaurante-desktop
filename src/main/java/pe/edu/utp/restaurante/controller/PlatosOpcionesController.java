@@ -30,7 +30,9 @@ public class PlatosOpcionesController {
     @FXML private TextField txtTiempoVariante;
     @FXML private TextField txtStockVariante;
     @FXML private CheckBox chkDisponibleVariante;
-    @FXML private Label lblAyuda;
+    @FXML private Label lblAyuda, lblSaldoCompartido;
+    @FXML private CheckBox chkCompartido;
+    @FXML private TextField txtMinimo, txtFactor;
 
     public PlatosOpcionesController(CatalogoOpcionesService service) {
         this.service = service;
@@ -41,8 +43,8 @@ public class PlatosOpcionesController {
         configurarTabla();
         cmbEtiquetaVariante.setEditable(true);
         cmbEtiquetaVariante.setItems(FXCollections.observableArrayList(
-                "x6", "x8", "x10", "x12", "x16", "x24",
-                "Personal", "Mediana", "Familiar", "1/4", "1/2", "Entera"
+                "x1", "x2", "x4", "x6", "x8", "x10", "x12", "x16", "x18", "x20", "x24", "x30", "x36", "x40", "x48",
+                "Personal", "Mediana", "Familiar", "1/4", "1/2", "Entera", "1 y 1/2", "2 enteras"
         ));
         chkDisponibleVariante.setSelected(true);
         lstFamilias.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
@@ -61,6 +63,30 @@ public class PlatosOpcionesController {
         TableColumn<VarianteAdmin, BigDecimal> precio = new TableColumn<>("Precio");
         precio.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().precio()));
         precio.setPrefWidth(100);
+        tblVariantes.setEditable(true);
+        precio.setCellFactory(javafx.scene.control.cell.TextFieldTableCell.forTableColumn(new javafx.util.converter.BigDecimalStringConverter()));
+        precio.setOnEditCommit(e -> {
+            try { service.cambiarPrecio(e.getRowValue().platoId(), e.getNewValue()); cargarVariantes(); }
+            catch (Exception ex) { lblAyuda.setText(ex.getMessage()); cargarVariantes(); }
+        });
+        TableColumn<VarianteAdmin, Boolean> habilitada = new TableColumn<>("Habilitar");
+        habilitada.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().activa() && c.getValue().disponible()));
+        habilitada.setCellFactory(c -> new TableCell<>() {
+            private final CheckBox check = new CheckBox();
+            @Override protected void updateItem(Boolean value, boolean empty) {
+                super.updateItem(value, empty);
+                if (empty || value == null) { setGraphic(null); return; }
+                check.setOnAction(null); check.setSelected(value);
+                check.setOnAction(e -> {
+                    VarianteAdmin v = getTableRow().getItem();
+                    if (v == null) return;
+                    try { service.cambiarVarianteActiva(v.platoId(), check.isSelected()); cargarVariantes(); }
+                    catch (Exception ex) { lblAyuda.setText(ex.getMessage()); cargarVariantes(); }
+                });
+                setGraphic(check);
+            }
+        });
+        habilitada.setPrefWidth(90);
 
         TableColumn<VarianteAdmin, Integer> stock = new TableColumn<>("Stock vendible");
         stock.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().stockDisponible()));
@@ -76,7 +102,10 @@ public class PlatosOpcionesController {
         tiempo.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().tiempoPreparacion()));
         tiempo.setPrefWidth(70);
 
-        tblVariantes.getColumns().setAll(opcion, precio, stock, estado, tiempo);
+        TableColumn<VarianteAdmin, Integer> factor = new TableColumn<>("Unid. base");
+        factor.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().factor()));
+        factor.setPrefWidth(85);
+        tblVariantes.getColumns().setAll(habilitada, opcion, precio, stock, factor, estado, tiempo);
         tblVariantes.setRowFactory(t -> new TableRow<>() {
             @Override protected void updateItem(VarianteAdmin v, boolean empty) {
                 super.updateItem(v, empty);
@@ -93,6 +122,7 @@ public class PlatosOpcionesController {
         lstFamilias.getSelectionModel().clearSelection();
         txtNombreFamilia.clear();
         txtDescripcionFamilia.clear();
+        chkCompartido.setSelected(false); txtMinimo.setText("0"); lblSaldoCompartido.setText("Stock independiente");
         cmbCategoria.setValue(null);
         tblVariantes.setItems(FXCollections.observableArrayList());
         limpiarVariante();
@@ -115,6 +145,17 @@ public class PlatosOpcionesController {
                 aviso("Plato base actualizado.");
             }
         } catch (Exception e) { error(e); }
+    }
+
+    @FXML private void guardarEquivalencias() {
+        FamiliaAdmin f = lstFamilias.getSelectionModel().getSelectedItem();
+        if (f == null) { aviso("Guarda primero el plato base."); return; }
+        try {
+            Integer minimo = enteroOpcional(txtMinimo.getText());
+            service.configurarCompartido(f.id(), chkCompartido.isSelected(), minimo == null ? 0 : minimo);
+            actualizar(); seleccionarFamilia(f.id());
+            aviso("Configuración de stock guardada.");
+        } catch (Exception e) { error(e); cargarFamiliaSeleccionada(); }
     }
 
     @FXML private void activarDesactivarFamilia() {
@@ -140,15 +181,15 @@ public class PlatosOpcionesController {
             BigDecimal precio = decimal(txtPrecioVariante.getText());
             Integer tiempo = enteroOpcional(txtTiempoVariante.getText());
             Integer stock = enteroOpcional(txtStockVariante.getText());
+            Integer factor = enteroOpcional(txtFactor.getText());
             VarianteAdmin actual = tblVariantes.getSelectionModel().getSelectedItem();
             if (actual == null) {
-                service.crearVariante(familia.id(), etiqueta, precio, tiempo, null);
+                service.crearVariante(familia.id(), etiqueta, precio, tiempo, null, factor);
                 if (stock != null) aviso("Opción creada. Configura primero sus ingredientes en Gestión > Ingredientes y luego agrega el stock indicado.");
                 else aviso("Opción creada. Configura sus ingredientes antes de agregar producción.");
             } else {
-                service.actualizarVariante(actual.platoId(), etiqueta, precio, tiempo, chkDisponibleVariante.isSelected());
-                if (stock != null) service.guardarStockHoy(actual.platoId(), stock);
-                aviso("Opción actualizada.");
+                service.actualizarVariante(actual.platoId(), etiqueta, precio, tiempo, chkDisponibleVariante.isSelected(), factor);
+                aviso(stock != null ? "Opción actualizada. Para agregar existencias usa Agregar stock de hoy; vuelve a seleccionar la opción." : "Opción actualizada.");
             }
             cargarVariantes();
             limpiarVariante();
@@ -171,7 +212,7 @@ public class PlatosOpcionesController {
             Integer stock = enteroOpcional(txtStockVariante.getText());
             if (stock == null || stock <= 0) throw new IllegalArgumentException("Ingresa una cantidad mayor que 0 para agregar al stock de hoy.");
             service.guardarStockHoy(v.platoId(), stock);
-            cargarVariantes();
+            actualizar();
             aviso("Stock agregado a la producción de hoy.");
         } catch (Exception e) { error(e); }
     }
@@ -189,6 +230,9 @@ public class PlatosOpcionesController {
     private void cargarFamiliaSeleccionada() {
         FamiliaAdmin f = lstFamilias.getSelectionModel().getSelectedItem();
         if (f == null) return;
+        chkCompartido.setSelected(f.compartido());
+        txtMinimo.setText(String.valueOf(f.minimo()));
+        lblSaldoCompartido.setText(f.compartido() ? "Saldo: " + f.unidades() + " unidades base" + (f.unidades() <= f.minimo() ? " — ALERTA DE MÍNIMO" : "") : "Stock independiente");
         txtNombreFamilia.setText(f.nombre());
         txtDescripcionFamilia.setText(f.descripcion() == null ? "" : f.descripcion());
         cmbCategoria.getItems().stream().filter(c -> c.id().equals(f.categoriaId())).findFirst().ifPresent(cmbCategoria::setValue);
@@ -208,6 +252,7 @@ public class PlatosOpcionesController {
         txtPrecioVariante.setText(v.precio().toPlainString());
         txtTiempoVariante.setText(v.tiempoPreparacion() == null ? "" : String.valueOf(v.tiempoPreparacion()));
         txtStockVariante.clear();
+        txtFactor.setText(v.factor() == null ? "" : String.valueOf(v.factor()));
         chkDisponibleVariante.setSelected(v.disponible());
     }
 
@@ -217,6 +262,7 @@ public class PlatosOpcionesController {
         txtPrecioVariante.clear();
         txtTiempoVariante.clear();
         txtStockVariante.clear();
+        txtFactor.clear();
         chkDisponibleVariante.setSelected(true);
     }
 

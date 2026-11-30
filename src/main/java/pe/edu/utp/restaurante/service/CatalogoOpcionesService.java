@@ -33,7 +33,7 @@ public class CatalogoOpcionesService {
 
     public record FamiliaAdmin(
             Long id, String nombre, String descripcion, Long categoriaId,
-            String categoria, boolean activo, int orden
+            String categoria, boolean activo, int orden, boolean compartido, int minimo, long unidades
     ) {
         @Override public String toString() {
             return nombre + (activo ? "" : " — INACTIVO");
@@ -43,7 +43,7 @@ public class CatalogoOpcionesService {
     public record VarianteAdmin(
             Long familiaId, Long platoId, String etiqueta, String nombrePlato,
             BigDecimal precio, boolean disponible, boolean activa, Integer stockDisponible,
-            Integer tiempoPreparacion, int orden
+            Integer tiempoPreparacion, int orden, Integer factor
     ) {}
 
     public List<CategoriaFila> listarCategorias() {
@@ -92,14 +92,15 @@ public class CatalogoOpcionesService {
     public List<FamiliaAdmin> listarFamiliasAdmin() {
         return jdbc.query("""
                 select f.id, f.nombre, f.descripcion, f.categoria_id,
-                       c.nombre as categoria, f.activo, f.orden
+                       c.nombre as categoria, f.activo, f.orden, f.stock_compartido, f.minimo_equivalente, coalesce(es.unidades,0) unidades
                 from plato_familias f
                 join categorias c on c.id = f.categoria_id
+                left join lf_equiv_saldos es on es.familia_id=f.id
                 order by f.activo desc, f.orden, f.nombre
                 """, (rs, n) -> new FamiliaAdmin(
                 rs.getLong("id"), rs.getString("nombre"), rs.getString("descripcion"),
                 rs.getLong("categoria_id"), rs.getString("categoria"),
-                rs.getBoolean("activo"), rs.getInt("orden")
+                rs.getBoolean("activo"), rs.getInt("orden"), rs.getBoolean("stock_compartido"), rs.getInt("minimo_equivalente"), rs.getLong("unidades")
         ));
     }
 
@@ -109,10 +110,10 @@ public class CatalogoOpcionesService {
                 select fv.familia_id, fv.plato_id, fv.etiqueta, fv.orden,
                        fv.activo as variante_activa,
                        p.nombre, p.precio, p.disponible, p.tiempo_preparacion,
-                       s.stock_disponible
+                       s.stock_disponible, fv.unidades_equivalentes
                 from plato_familia_variantes fv
                 join platos p on p.id = fv.plato_id
-                left join vw_platos_stock_hoy s on s.plato_id = p.id
+                left join lf_equiv_disponibilidad s on s.plato_id = p.id
                 where fv.familia_id = ?
                 order by fv.orden, fv.etiqueta
                 """, (rs, n) -> new VarianteAdmin(
@@ -120,7 +121,7 @@ public class CatalogoOpcionesService {
                 rs.getString("nombre"), rs.getBigDecimal("precio"),
                 rs.getBoolean("disponible"), rs.getBoolean("variante_activa"),
                 (Integer) rs.getObject("stock_disponible"),
-                (Integer) rs.getObject("tiempo_preparacion"), rs.getInt("orden")
+                (Integer) rs.getObject("tiempo_preparacion"), rs.getInt("orden"), (Integer) rs.getObject("unidades_equivalentes")
         ), familiaId);
     }
 
@@ -166,7 +167,7 @@ public class CatalogoOpcionesService {
 
     @Transactional
     public Long crearVariante(Long familiaId, String etiqueta, BigDecimal precio,
-                              Integer tiempoPreparacion, Integer stockInicialHoy) {
+                              Integer tiempoPreparacion, Integer stockInicialHoy, Integer factor) {
         if (familiaId == null) throw new IllegalArgumentException("Selecciona el plato base.");
         validarTexto(etiqueta, "Opción/presentación", 80);
         if (precio == null || precio.signum() <= 0)
@@ -177,12 +178,12 @@ public class CatalogoOpcionesService {
             throw new IllegalArgumentException("El stock inicial no puede ser negativo.");
 
         FamiliaAdmin f = jdbc.query("""
-                select f.id, f.nombre, f.descripcion, f.categoria_id, c.nombre categoria, f.activo, f.orden
+                select f.id, f.nombre, f.descripcion, f.categoria_id, c.nombre categoria, f.activo, f.orden, f.stock_compartido, f.minimo_equivalente
                 from plato_familias f join categorias c on c.id = f.categoria_id
                 where f.id = ?
                 """, rs -> rs.next() ? new FamiliaAdmin(
                 rs.getLong("id"), rs.getString("nombre"), rs.getString("descripcion"),
-                rs.getLong("categoria_id"), rs.getString("categoria"), rs.getBoolean("activo"), rs.getInt("orden")) : null,
+                rs.getLong("categoria_id"), rs.getString("categoria"), rs.getBoolean("activo"), rs.getInt("orden"), rs.getBoolean("stock_compartido"), rs.getInt("minimo_equivalente"), 0) : null,
                 familiaId);
         if (f == null) throw new IllegalArgumentException("El plato base ya no existe.");
 
@@ -201,12 +202,15 @@ public class CatalogoOpcionesService {
                         true)
                 """, familiaId, platoId, etiqueta.trim(), familiaId);
 
+        if (factor != null) configurarFactor(platoId, factor);
         return platoId;
     }
 
+    @Transactional
     public void actualizarVariante(Long platoId, String etiqueta, BigDecimal precio,
-                                   Integer tiempoPreparacion, boolean disponible) {
+                                   Integer tiempoPreparacion, boolean disponible, Integer factor) {
         if (platoId == null) throw new IllegalArgumentException("Selecciona una variante.");
+        configurarFactor(platoId, factor);
         validarTexto(etiqueta, "Opción/presentación", 80);
         if (precio == null || precio.signum() <= 0)
             throw new IllegalArgumentException("El precio debe ser mayor que cero.");
@@ -233,6 +237,21 @@ public class CatalogoOpcionesService {
         if (platoId == null) return;
         jdbc.update("update plato_familia_variantes set activo = ? where plato_id = ?", activa, platoId);
         jdbc.update("update platos set disponible = ?, updated_at = LOCALTIMESTAMP where id = ?", activa, platoId);
+    }
+
+    @Transactional
+    public void cambiarPrecio(Long platoId, BigDecimal precio) {
+        if (precio == null || precio.signum() <= 0) throw new IllegalArgumentException("El precio debe ser mayor que cero.");
+        jdbc.update("update platos set precio=?, updated_at=LOCALTIMESTAMP where id=?", precio, platoId);
+    }
+
+    public void configurarCompartido(Long familiaId, boolean activo, int minimo) {
+        jdbc.query("select lf_equiv_configurar(?, ?, ?)", rs -> null, familiaId, activo, minimo);
+    }
+
+    private void configurarFactor(Long platoId, Integer factor) {
+        if (factor != null && factor < 1) throw new IllegalArgumentException("Las unidades deben ser positivas.");
+        jdbc.query("select lf_equiv_factor(?, ?::integer)", rs -> null, platoId, factor);
     }
 
     public void guardarStockHoy(Long platoId, Integer cantidadAgregar) {

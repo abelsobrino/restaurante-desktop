@@ -27,6 +27,11 @@
                     <TextArea fx:id="txtDescripcionFamilia" promptText="Descripción" prefRowCount="3" wrapText="true"/>
                     <Button text="Guardar plato base" onAction="#guardarFamilia" maxWidth="Infinity" style="-fx-background-color:#2563eb;-fx-text-fill:white;-fx-font-weight:bold;"/>
                     <Button text="Activar / desactivar plato base" onAction="#activarDesactivarFamilia" maxWidth="Infinity"/>
+                    <Separator/>
+                    <CheckBox fx:id="chkCompartido" text="Compartir stock por equivalencias"/>
+                    <TextField fx:id="txtMinimo" promptText="Mínimo de unidades base" text="0"/>
+                    <Button text="Guardar configuración de stock" onAction="#guardarEquivalencias" maxWidth="Infinity"/>
+                    <Label fx:id="lblSaldoCompartido" text="Stock independiente" wrapText="true"/>
                 </VBox>
 
                 <BorderPane>
@@ -48,6 +53,7 @@
                             <Label text="Crear / editar opción" style="-fx-font-size:16;-fx-font-weight:bold;"/>
                             <Label text="Puedes elegir una sugerencia o escribir otra." wrapText="true"/>
                             <ComboBox fx:id="cmbEtiquetaVariante" promptText="x6, x12, Mediana..." maxWidth="Infinity"/>
+                            <TextField fx:id="txtFactor" promptText="Unidades base (vacío = independiente)"/>
                             <TextField fx:id="txtPrecioVariante" promptText="Precio S/"/>
                             <TextField fx:id="txtTiempoVariante" promptText="Tiempo preparación (min)"/>
                             <TextField fx:id="txtStockVariante" promptText="Cantidad a agregar hoy (opcional)"/>
@@ -58,7 +64,7 @@
                             <Separator/>
                             <Label text="Ejemplos" style="-fx-font-weight:bold;"/>
                             <Label text="Makis acevichados: x6, x12, x24\nAlitas BBQ: x6, x12, x24\nPizza hawaiana: Personal, Mediana, Familiar" wrapText="true"/>
-                            <Label text="Cada opción tiene precio, receta y stock propios. En opciones nuevas, guarda primero la opción y configura su receta antes de agregar stock." wrapText="true" style="-fx-font-weight:bold;"/>
+                            <Label text="Ej.: x6=6, x12=12, x24=24, x48=48. Pollo: 1/4=1, 1/2=2, entero=4. Guarda opciones y recetas proporcionales antes de activar stock compartido. Las opciones sin factor son independientes." wrapText="true" style="-fx-font-weight:bold;"/>
                         </VBox>
                     </right>
                 </BorderPane>
